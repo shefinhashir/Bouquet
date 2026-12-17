@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>For Lellu 💛</title>
+<link href="https://fonts.googleapis.com/css2?family=Dancing+Script:wght@700&family=Quicksand:wght@700&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#17123a;color:#fff6dc;font-family:Quicksand,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+h1{position:fixed;top:calc(env(safe-area-inset-top) + 18px);left:0;right:0;margin:0;text-align:center;font:700 clamp(34px,9vw,72px) 'Dancing Script',cursive;color:#ffd84d;text-shadow:0 0 24px #ffb30088;opacity:0;transition:opacity 2s;pointer-events:none}
+#bar{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 14px);display:flex;gap:8px;justify-content:center;flex-wrap:wrap;opacity:0;pointer-events:none;transition:opacity 1s;z-index:5;padding:0 10px}
+#bar button{pointer-events:auto;touch-action:manipulation;-webkit-tap-highlight-color:transparent;user-select:none}
+button{font:inherit;font-size:14px;color:#fff6dc;background:#ffffff1c;border:1px solid #ffffff40;border-radius:99px;padding:11px 18px;cursor:pointer}
+#start{position:fixed;left:50%;bottom:16%;transform:translateX(-50%);background:#ffd84d;color:#3b2200;border:0;font-size:18px;padding:16px 30px;white-space:nowrap;box-shadow:0 0 40px #ffc80088}
+#note{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 126px);transform:translateX(-50%);width:min(84vw,380px);text-align:center;font:700 25px 'Dancing Script',cursive;opacity:0;transition:opacity .5s;pointer-events:none;text-shadow:0 2px 10px #000}
+.on{opacity:1!important;pointer-events:auto}
+#note.on{pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<h1 id="title"></h1>
+<div id="note" aria-live="polite"></div>
+<button id="start">Tap to bloom, Lellu</button>
+<div id="bar">
+<button id="heart">Make it a heart</button>
+<button id="again">Bloom again</button>
+<button id="mute">Mute</button>
+</div>
+<script>
+// ===== Edit these =====
+const TITLE = "I Love you Lellu!!";
+const NOTES = [
+  "You are my favourite yellow.",
+  "Every petal here says the same thing.",
+  "My day blooms when you text me.",
+  "I'd pick you, every single time.",
+  "I will forever be proud of you.",
+  "Still not tired of loving you.",
+  "I miss you, Lellu.",
+];
+// Your song: put the file in the "music" folder and write its name here.
+// If the file is missing, a soft music-box tune plays instead.
+const SONG = "music/song.mp3";
+// ======================
+const WORDS = TITLE.split(" ");            // Love / you / Lellu!!
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const $ = id => document.getElementById(id);
+$('title').textContent = TITLE;
+const TAU = Math.PI*2, clamp = x => x<0?0:x>1?1:x, ease = x => (x=clamp(x))*x*(3-2*x);
+let W, H, D;
+function resize(){D=Math.min(devicePixelRatio||1,1.75);W=innerWidth;H=innerHeight;cv.width=W*D;cv.height=H*D}
+addEventListener('resize',resize); resize();
+
+// ---- word sprites (drawn once, reused) ----
+const cache = {};
+function sprite(text,color){
+  const key=text+color; if(cache[key]) return cache[key];
+  const c=document.createElement('canvas'), x=c.getContext('2d'), f="700 40px Quicksand, sans-serif";
+  x.font=f; c.width=Math.ceil(x.measureText(text).width)+4; c.height=52;
+  x.font=f; x.fillStyle=color; x.textBaseline='middle'; x.fillText(text,2,27);
+  return cache[key]=c;
+}
+
+// ---- 3D helpers ----
+const add=(a,b,s=1)=>[a[0]+b[0]*s,a[1]+b[1]*s,a[2]+b[2]*s];
+const norm=a=>{const l=Math.hypot(...a)||1;return a.map(v=>v/l)};
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const bez=(a,b,c,t)=>[0,1,2].map(i=>(1-t)*(1-t)*a[i]+2*t*(1-t)*b[i]+t*t*c[i]);
+
+// ---- build the bouquet: every surface is made only of words ----
+const COL={
+  lily:["#fff2f7","#ffd3e4","#ff9fc3","#f2639d","#c9246b"],
+  rose:["#ffa3c3","#ff7aa8","#ee4f8a","#d12a6b","#a8124f"],
+  bud:["#d6f2a0","#9edb7c","#5fbf6a","#3fa05a"],
+  leaf:["#b4f0b0","#74d18a","#3fa866"],
+  pink:["#ffe3ee","#ffc6d9","#ffa8c7","#f283ae"],
+  grey:["#f4f6fb","#d6dce8","#b6bfd1"]
+};
+const rnd=(a,b)=>a+Math.random()*(b-a), pick=(c,x)=>c[Math.max(0,Math.min(c.length-1,Math.floor(x*c.length)))];
+const TIE=[0,-1.45,0], flowers=[], P=[], S=[];
+function particle(pos,word,color,size,delayY,flow,alpha=1,fade=false){
+  const a=Math.random()*TAU, b=Math.acos(2*Math.random()-1), r=2.5+Math.random()*2.5;
+  const ha=Math.random()*TAU, hr=(.55+.45*Math.sqrt(Math.random()))*.105;
+  P.push({pos,flow,word,color,size,alpha,fade,
+    from:[r*Math.sin(b)*Math.cos(a), r*Math.cos(b), r*Math.sin(b)*Math.sin(a)],
+    delay:(delayY+1.6)*.55+Math.random()*.5,
+    heart:[16*Math.sin(ha)**3*hr,
+           (13*Math.cos(ha)-5*Math.cos(2*ha)-2*Math.cos(3*ha)-Math.cos(4*ha))*hr+.3,
+           (Math.random()-.5)*.8*(1.2-hr*5)]});
+}
+function mk(head,lily){
+  const n=norm(add(head,[0,-.3,0],-1)), s=norm(cross(n,[0,0,1])), t=cross(n,s);
+  const f={head,n,s,t,lily,i:flowers.length,open:0,pulse:0}; flowers.push(f); return f;
+}
+[[-1.2,1.0,.5],[1.15,1.25,.25],[-.15,1.7,-.9]].forEach(h=>mk(h,1));       // star lilies
+for(let i=0;i<7;i++){const r=Math.sqrt(i/6)*.85,a=i*2.4;mk([r*Math.cos(a),1.72-r*r*.4,r*Math.sin(a)],0)} // roses
+
+// lily petal: u across (-1..1), v along (0..1)
+const lilyPt=(f,k,u,v)=>{
+  const phi=k*TAU/6+.3, d=add([0,1,2].map(i=>f.s[i]*Math.cos(phi)),f.t,Math.sin(phi)), w=cross(f.n,d);
+  const inn=k%2, a=(.1+(1.25-inn*.22)*f.open)*(.5+.6*v);
+  const len=(.82-inn*.1)*(1+f.pulse*.18);
+  const half=len*.3*Math.sin(Math.PI*Math.min(Math.pow(v,.8)*.95+.05,1))*(1-inn*.15);
+  let p=add(f.head,d,len*v*Math.sin(a));
+  p=add(p,f.n,len*v*Math.cos(a)+inn*.05+u*u*.05*len*v+.015*Math.sin(v*11)*Math.abs(u));
+  return add(p,w,u*half);
+};
+// rose: golden-angle spiral on a cup with petal ridges
+const rosePt=(f,i,N,off)=>{
+  const rad=Math.sqrt((i+.5)/N), ang=i*2.4+off, R=.3*(.5+.5*f.open)*(1+f.pulse*.18);
+  const r=rad*R*(1.15-.2*rad)*(1+.07*Math.sin(ang*3));
+  const h=R*(.2+.8*(1-rad*rad))+.03*Math.sin(rad*16);
+  return add(add(add(f.head,f.s,r*Math.cos(ang)),f.t,r*Math.sin(ang)),f.n,h);
+};
+function bud(base,dir,len,r){
+  const d=norm(dir), s=norm(cross(d,[0,0,1])), t=cross(d,s);
+  for(let b=0;b<7;b++)for(let a=0;a<6;a++){
+    const v=(b+.5)/7, ang=a/6*TAU+v*2.5+b;
+    const pt=vv=>{const rr=r*Math.pow(Math.sin(Math.PI*Math.min(vv*.9+.05,1)),.7);
+      return add(add(add(base,d,len*vv),s,rr*Math.cos(ang)),t,rr*Math.sin(ang))};
+    particle(()=>pt(v),WORDS[(a+b)%3],v>.85?"#ffc9dc":pick(COL.bud,1-v),.07,base[1]+v,()=>pt(v+.08));
+  }
+}
+
+flowers.forEach(f=>{
+  if(f.lily){
+    for(let k=0;k<6;k++)for(let a=0;a<5;a++)for(let b=0;b<8;b++){
+      const u=(a-2)/2.3+rnd(-.12,.12), v=Math.min(1,.1+b*.12+rnd(0,.08));
+      const x=Math.min(.999,Math.pow(1-Math.abs(u),1.6)*.75+(1-v)*.45+rnd(-.05,.05));
+      particle(()=>lilyPt(f,k,u,v),WORDS[(a+b+k)%3],pick(COL.lily,Math.max(0,x)),.085,f.head[1],()=>lilyPt(f,k,u,v+.08));
+    }
+    for(let k=0;k<6;k++)for(let j=1;j<=4;j++){ // stamens
+      const phi=k*1.05, t=j/4;
+      particle(()=>{const o=f.open,d=[0,1,2].map(i=>f.s[i]*Math.cos(phi)+f.t[i]*Math.sin(phi));
+        return add(add(f.head,f.n,(.12+.5*t)*o+.05),d,.3*t*t*o)},"you",j==4?"#ffb347":"#c5456f",j==4?.07:.045,f.head[1]+.3);
+    }
+  }else{
+    const N=60;
+    for(let i=0;i<N;i++){
+      const rad=Math.sqrt((i+.5)/N), x=Math.max(0,Math.min(.999,(1-rad)*.9+.1*Math.sin(i*3)+.05));
+      particle(()=>rosePt(f,i,N,0),WORDS[i%3],pick(COL.rose,1-x),.075,f.head[1],()=>rosePt(f,i,N,.35));
+    }
+  }
+  const mid=[f.head[0]*.2,0,f.head[2]*.2];
+  for(let k=0;k<6;k++){const t=.72+k*.045;
+    particle(()=>bez(TIE,mid,f.head,t),"you","#6dcf84",.07,TIE[1]+t*2,()=>bez(TIE,mid,f.head,t+.05));}
+});
+bud([-.3,1.0,-.3],[-.6,1,-.3],1.0,.13);
+bud([.4,1.1,-.4],[.55,1,-.35],.85,.12);
+
+for(let i=0;i<9;i++){ // lily leaves
+  const a=i/9*TAU+.3, base=[Math.cos(a)*.5,.25,Math.sin(a)*.5];
+  const tip=[Math.cos(a)*1.9, .65+(i%3)*.25, Math.sin(a)*1.9], side=[-Math.sin(a),0,Math.cos(a)];
+  const lp=(t,u)=>add(add(add(base,add(tip,base,-1),t),side,u*.2*Math.sin(Math.PI*t)),[0,-.2*t*t,0]);
+  for(let j=1;j<9;j++)for(let x=-1;x<=1;x++)
+    particle(()=>lp(j/9,x*.7),WORDS[(j+x+i)%3],pick(COL.leaf,(Math.abs(x)*.5+j/18)),.075,base[1],()=>lp(j/9+.08,x*.7));
+}
+
+// baby's breath sprinkled between the flowers
+for(let i=0;i<150;i++){
+  const h=flowers[i%flowers.length].head, p=add(h,[rnd(-1,1),rnd(-.2,1),rnd(-1,1)],.55);
+  particle(()=>p,"you",i%3?"#ffffff":"#ffe9f2",.045,p[1]-.2);
+}
+
+// pink tissue paper (stripe near the rim)
+const pw=(a,v)=>{const r=(.12+v*1.15)*(1+.05*Math.sin(a*7+v*5));return [r*Math.cos(a),-1.5+v*(2.45+.35*Math.sin(a*4)),r*Math.sin(a)]};
+for(let i=0;i<40;i++)for(let j=0;j<11;j++){
+  const a=i/40*TAU+rnd(-.05,.05), v=.05+j/11*.95;
+  particle(()=>pw(a,v),WORDS[(i+j)%3],j==9?"#d94d84":pick(COL.pink,v*.9+.1*Math.sin(a*6)+.05),.085,-1.4+v*1.5,()=>pw(a,v+.07),.95);
+}
+// translucent grey outer wrap, rising into wings behind the flowers (fades where it faces the viewer)
+const gw=(a,v)=>{const top=1.25+.8*Math.max(0,Math.sin(a*2.5+.6)), r=.85+v*1.1; return [r*Math.cos(a),-.7+v*(top+.7),r*Math.sin(a)]};
+for(let i=0;i<34;i++)for(let j=0;j<9;j++){
+  const a=i/34*TAU+rnd(-.05,.05), v=.1+j/9*.9;
+  particle(()=>gw(a,v),WORDS[(i+j)%3],j==7?"#f0b3c8":pick(COL.grey,v),.08,-.6+v*1.5,()=>gw(a,v+.07),.6,true);
+}
+// gathered tail: tissue sleeve under the tie with ruffled frills
+const sl=(a,v)=>{const r=.17*(1+.1*Math.sin(a*5+v*6)); return [r*Math.cos(a),-1.5-.8*v,r*Math.sin(a)]};
+for(let i=0;i<24;i++)for(let j=0;j<6;j++){const a=i/24*TAU+rnd(-.08,.08), v=j/6+rnd(0,.1);
+  particle(()=>sl(a,v),WORDS[(i+j)%3],pick(COL.pink,.2+v*.5),.08,-1.6-v*.3,()=>sl(a,v+.1),.95)}
+const fr=(a,v,l)=>{const r=.17+v*(.45+.1*l)*(1+.14*Math.sin(a*6+l*2)); return [r*Math.cos(a),-2.0-.22*v*(1+.3*l)+.06*v*Math.sin(a*6+l*2),r*Math.sin(a)]};
+for(let l=0;l<3;l++)for(let i=0;i<30;i++)for(let j=0;j<5;j++){
+  const a=i/30*TAU+l*.5+rnd(-.05,.05), v=.1+j*.2;
+  particle(()=>fr(a,v,l),WORDS[(i+j+l)%3],j==4?"#d94d84":pick(COL.pink,.15+v*.7),.08,-1.8,()=>fr(a,v+.08,l),.95)}
+for(let i=0;i<150;i++){ // satin ribbon bow and tails
+  const t=i/150*TAU, part=i%3, s=(i%50)/49;
+  let p;
+  if(part<2){const d=i%2?1:-1; p=[d*.7*Math.sin(t/2), -1.32+.24*Math.sin(t)*(part?1:.7), .34+.12*Math.sin(t/2)];}
+  else {const d=i%2?1:-1; p=[d*(.08+.42*s)+.04*Math.sin(s*9), -1.34-.85*s, .36];}
+  particle(()=>p,i%2?"love":"you",i%4?"#ff9fc0":"#ffe1ec",.085,-1.5);
+}
+
+// ---- sparkles, hearts, butterfly ----
+const stars=[...Array(70)].map(()=>[Math.random(),Math.random(),Math.random()*TAU]);
+let hearts=[];
+function burst(x,y,n){for(let i=0;i<n;i++)hearts.push({x,y,vx:(Math.random()-.5)*5,vy:-Math.random()*5-1,life:1,s:12+Math.random()*16})}
+
+// ---- music: your song (see SONG at the top), or a built-in music box ----
+const TUNE=[523,659,784,1047,880,784,659,587,523,784,880,1175,1047,880,784,659];
+let ac, muted=false, step=0, timer;
+const au=new Audio(); au.loop=true;
+function ding(freq,vol=.06){
+  if(!ac||muted) return;
+  const o=ac.createOscillator(), a=ac.createGain(), t=ac.currentTime;
+  o.type='sine'; o.frequency.value=freq; a.gain.setValueAtTime(vol,t); a.gain.exponentialRampToValueAtTime(.001,t+1.4);
+  o.connect(a).connect(ac.destination); o.start(t); o.stop(t+1.5);
+}
+function synth(){clearInterval(timer);timer=setInterval(()=>{ding(TUNE[step++%TUNE.length])},430)}
+function playSong(){
+  if(!ac) return;
+  if(SONG){au.onerror=synth; au.src=SONG; au.muted=muted; au.play().catch(synth)} else synth();
+}
+// ---- camera and input ----
+let yaw=0, pitch=.32, spin=0, zoom=1, started=null, heart=0, heartOn=false, noteI=0, noteTimer, down=null, pinch=0;
+const pointers=new Map();
+function project(p){
+  const c=Math.cos(yaw), s=Math.sin(yaw), cp=Math.cos(pitch), sp=Math.sin(pitch);
+  const x=p[0]*c-p[2]*s, z0=p[0]*s+p[2]*c, y=p[1]*cp-z0*sp, z=p[1]*sp+z0*cp;
+  const k=9/(9-z), u=Math.min(W/4.3,H/6.1)*zoom;
+  return [W/2+x*k*u, H*.5-y*k*u, z, k*u];
+}
+function say(text){$('note').textContent=text;$('note').classList.add('on');clearTimeout(noteTimer);noteTimer=setTimeout(()=>$('note').classList.remove('on'),3200)}
+
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);pointers.set(e.pointerId,[e.clientX,e.clientY]);down=[e.clientX,e.clientY]};
+cv.onpointermove=e=>{
+  const old=pointers.get(e.pointerId); if(!old) return;
+  pointers.set(e.pointerId,[e.clientX,e.clientY]);
+  if(pointers.size==2){const [a,b]=[...pointers.values()], d=Math.hypot(a[0]-b[0],a[1]-b[1]);
+    if(pinch) zoom=Math.max(.6,Math.min(2.4,zoom*d/pinch)); pinch=d; down=null; return;}
+  spin+=(e.clientX-old[0])*.008; pitch=Math.max(-.15,Math.min(1.1,pitch+(e.clientY-old[1])*.005));
+};
+cv.onpointerup=cv.onpointercancel=e=>{
+  pointers.delete(e.pointerId); pinch=0;
+  if(e.type=='pointerup'&&started!==null&&down&&Math.hypot(e.clientX-down[0],e.clientY-down[1])<8){
+    burst(e.clientX,e.clientY,12);
+    let best=null,bd=80;
+    flowers.forEach(f=>{const q=project(f.head), d=Math.hypot(q[0]-e.clientX,q[1]-e.clientY)-q[2]*10; if(d<bd){bd=d;best=f}});
+    if(best&&!heartOn){best.pulse=1;say(NOTES[noteI++%NOTES.length]);ding(1319,.1)}
+  }
+  down=null;
+};
+addEventListener('wheel',e=>zoom=Math.max(.6,Math.min(2.4,zoom*(1-e.deltaY*.001))));
+
+function begin(){started=performance.now();heartOn=false;$('heart').textContent="Make it a heart";$('title').classList.remove('on')}
+$('start').onclick=()=>{
+  try{ac=ac||new (window.AudioContext||window.webkitAudioContext)();ac.resume()}catch(e){}
+  $('start').remove(); begin(); playSong();
+};
+$('again').onclick=begin;
+$('mute').onclick=()=>{muted=!muted;au.muted=muted;$('mute').textContent=muted?"Unmute":"Mute"};
+$('heart').onclick=()=>{heartOn=!heartOn;$('heart').textContent=heartOn?"Back to flowers":"Make it a heart";say(heartOn?"This is where all of it comes from.":"For you, always.");burst(W/2,H/2,30)};
+
+// ---- animation loop ----
+let last=performance.now();
+function frame(now){
+  const dt=Math.min((now-last)/1000,.05); last=now;
+  const T=started===null?-1:(now-started)/1000, time=now/1000;
+  heart+=((heartOn?1:0)-heart)*Math.min(1,dt*2.5);
+  const h=ease(heart);
+  // heart view faces the front; flower view turns slowly
+  if(!pointers.size && T>0) spin+=dt*.22;
+  if(heartOn) spin+=(Math.round(spin/TAU)*TAU-spin)*Math.min(1,dt*3);
+  yaw=spin;
+
+  g.setTransform(D,0,0,D,0,0);
+  const bg=g.createRadialGradient(W/2,H*.45,0,W/2,H*.45,Math.max(W,H)*.75);
+  bg.addColorStop(0,"#3b2a70"); bg.addColorStop(1,"#120e2e");
+  g.fillStyle=bg; g.fillRect(0,0,W,H);
+  g.fillStyle="#ffe9a8";
+  stars.forEach(s=>{g.globalAlpha=.25+.25*Math.sin(time*2+s[2]);g.fillRect(s[0]*W,s[1]*H,2,2)});
+
+  flowers.forEach(f=>{f.open=ease((T-3.2-f.i*.22)/2.4)*(1+.025*Math.sin(time*1.6+f.i));f.pulse*=.95});
+
+  const items=[];
+  S.forEach(s=>{
+    const a=ease((T-s.at)/1.4)*(1-h); if(a<.02) return;
+    const q=s.pts().map(project);
+    items.push({z:q.reduce((m,p)=>m+p[2],0)/q.length-.04,q,fill:s.fill,a:a*s.alpha});
+  });
+  P.forEach((p,i)=>{
+    const m=T<0?0:ease((T-p.delay)/2);
+    let pos=p.pos();
+    if(m<1){ // swirl in from the sky
+      const sw=(1-m)*4+time*.08, c=Math.cos(sw), s=Math.sin(sw), f=p.from;
+      const x=f[0]*c-f[2]*s, z=f[0]*s+f[2]*c;
+      pos=[x+(pos[0]-x)*m, f[1]+(pos[1]-f[1])*m, z+(pos[2]-z)*m];
+    }
+    if(h>.001) pos=[0,1,2].map(k=>pos[k]+(p.heart[k]*(1+.04*Math.max(0,Math.sin(time*5)))-pos[k])*h);
+    const q=project(pos); let ang=0;
+    if(p.flow&&m>.9&&h<.5){const r=project(p.flow());ang=Math.atan2(r[1]-q[1],r[0]-q[0]);
+      if(ang>Math.PI/2)ang-=Math.PI; if(ang<-Math.PI/2)ang+=Math.PI;}
+    const loose=Math.max(1-m,h); // flying words glow gold or pink
+    const color=loose>.5?(h>.5?(i%4?"#ff6f9c":"#ffd84d"):(i%3?"#ffd84d":"#fff6dc")):p.color;
+    let al=p.alpha*(m<1?.55+.45*m:1); if(p.fade) al*=1-.92*ease((q[2]+.3)/1.5)*(1-h);
+    items.push({z:q[2],q,img:sprite(p.word,color),size:p.size*q[3]*(1+h*.15),ang,a:al});
+  });
+  if(T>6){ // butterfly made of little hearts
+    const b=[Math.sin(time*.6)*1.7, 1.9+Math.sin(time*1.3)*.3, Math.cos(time*.6)*1.5];
+    const flap=.25+Math.abs(Math.sin(time*9))*1.1, c=Math.cos(time*.6), s=-Math.sin(time*.6);
+    for(let i=0;i<40;i++){
+      const side=i%2?1:-1, t=(i>>1)/20*TAU, wx=(.17+.17*Math.cos(t))*(1+.3*Math.sin(t)), wz=.2*Math.sin(t);
+      const lx=side*wx*Math.cos(flap), q=project([b[0]+lx*c-wz*s, b[1]+wx*Math.sin(flap), b[2]+lx*s+wz*c]);
+      items.push({z:q[2],q,img:sprite("♥",i%3?"#7fdcff":"#fff"),size:.11*q[3],ang:0,a:ease((T-6)/2)});
+    }
+  }
+  items.sort((a,b)=>a.z-b.z);
+  for(const it of items){
+    g.globalAlpha=it.a;
+    if(it.img){
+      const k=it.size/40, c=Math.cos(it.ang)*k*D, s=Math.sin(it.ang)*k*D;
+      g.setTransform(c,s,-s,c,it.q[0]*D,it.q[1]*D);
+      g.drawImage(it.img,-it.img.width/2,-26);
+    }else{
+      g.setTransform(D,0,0,D,0,0);
+      g.beginPath(); it.q.forEach((p,i)=>i?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1])); g.closePath();
+      g.fillStyle=it.fill; g.fill();
+      g.strokeStyle="#ffffff55"; g.lineWidth=1; g.stroke();
+    }
+  }
+  g.setTransform(D,0,0,D,0,0);
+  hearts=hearts.filter(p=>(p.life-=dt*.7)>0);
+  hearts.forEach(p=>{p.x+=p.vx;p.y+=p.vy;p.vy+=.08;g.globalAlpha=p.life;g.fillStyle="#ff6f9c";g.font=p.s+"px sans-serif";g.fillText("♥",p.x,p.y)});
+  g.globalAlpha=1;
+  if(T>3)$('bar').classList.add('on');
+  if(T>7&&!$('title').classList.contains('on')){$('title').classList.add('on');$('bar').classList.add('on');say("Tap a flower, Lellu");burst(W/2,H*.3,40)}
+  requestAnimationFrame(frame);
+}
+(document.fonts?document.fonts.load("700 40px Quicksand"):Promise.resolve()).catch(()=>{}).then(()=>requestAnimationFrame(frame));
+</script>
+</body>
+</html>
